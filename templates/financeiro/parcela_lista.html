@@ -62,12 +62,14 @@
     </a>
     {% if parcelas %}
     <button type="submit" form="form-baixa-lote" formaction="{% url 'financeiro:enviar_lote_whatsapp' %}"
-        onclick="return confirmarEnvioLote()"
+        id="btn-enviar-whatsapp-lote"
+        onclick="return abrirModalEnvio('whatsapp', this)"
         class="bg-green-100 text-green-700 px-4 py-2 rounded-xl text-sm font-bold hover:bg-green-200 transition inline-flex items-center gap-2">
         <i class="fab fa-whatsapp"></i> WhatsApp (So as Marcadas)
     </button>
     <button type="submit" form="form-baixa-lote" formaction="{% url 'financeiro:enviar_lote_telegram' %}"
-        onclick="return confirmarEnvioLote()"
+        id="btn-enviar-telegram-lote"
+        onclick="return abrirModalEnvio('telegram', this)"
         class="bg-sky-100 text-sky-700 px-4 py-2 rounded-xl text-sm font-bold hover:bg-sky-200 transition inline-flex items-center gap-2">
         <i class="fab fa-telegram"></i> Telegram (So as Marcadas)
     </button>
@@ -80,6 +82,7 @@
         class="text-xs font-bold text-blue-600 underline hover:text-blue-800 whitespace-nowrap self-center">Marcar TODOS (todas as paginas)</button>
     {% endif %}
     <span id="contador-selecao" class="text-xs font-bold text-slate-500 self-center"></span>
+    <span id="aviso-envio" class="hidden text-xs font-black text-red-600 self-center" role="alert"></span>
     {% endif %}
 </div>
 
@@ -358,6 +361,35 @@
     </div>
 </div>
 
+<!-- Modal Confirmacao de Envio em Lote (WhatsApp / Telegram) -->
+<div id="modal-envio" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+     role="dialog" aria-modal="true" aria-labelledby="modal-envio-titulo">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6">
+        <h3 id="modal-envio-titulo" class="text-lg font-black text-slate-800 mb-4">
+            <i class="fab fa-whatsapp text-green-500 mr-2" id="modal-envio-icone"></i><span id="modal-envio-titulo-texto">Enviar cobranca</span>
+        </h3>
+        <div class="bg-slate-50 rounded-xl p-4 mb-4 space-y-2">
+            <p class="text-sm"><span class="font-bold text-gray-400">Parcelas marcadas:</span> <span id="modal-envio-qtd-parcelas" class="font-bold text-blue-600">0</span></p>
+            <p class="text-sm"><span class="font-bold text-gray-400">Clientes que receberao:</span> <span id="modal-envio-qtd-clientes" class="font-bold text-green-600">0</span></p>
+        </div>
+        <p id="modal-envio-texto" class="text-sm text-gray-600 mb-4"></p>
+        <p id="modal-envio-aviso-todos" class="hidden text-xs font-bold text-amber-600 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
+            <i class="fa fa-exclamation-triangle mr-1"></i>
+            Voce selecionou TODAS as parcelas da lista filtrada (todas as paginas). Todos os clientes dessas parcelas receberao a cobranca.
+        </p>
+        <div class="flex justify-end gap-3 pt-4 border-t border-gray-100">
+            <button type="button" id="btn-cancelar-envio" onclick="fecharModalEnvio()"
+                class="px-6 py-2 bg-gray-100 text-gray-600 rounded-xl font-bold hover:bg-gray-200 transition">
+                Cancelar
+            </button>
+            <button type="button" id="btn-confirmar-envio" onclick="confirmarModalEnvio()"
+                class="px-8 py-2 bg-green-600 text-white rounded-xl font-bold hover:bg-green-700 shadow-lg transition">
+                <i class="fab fa-whatsapp mr-1" id="modal-envio-btn-icone"></i> Confirmar envio
+            </button>
+        </div>
+    </div>
+</div>
+
 <!-- MODAIS -->
 {% for parcela in parcelas %}
 {% with sit=parcela.situacao|lower %}
@@ -431,6 +463,7 @@
 <script>
 var marcarTodosAtivo = false;
 var totalListaFiltrada = {{ parcelas.paginator.count }};
+var totalClientesFiltrados = {{ total_clientes_filtrados|default:0 }};
 
 function getVisibleChecks() {
     return Array.from(document.querySelectorAll('.parcela-check:checked')).filter(cb => cb.offsetParent !== null);
@@ -518,6 +551,7 @@ function contarClientesMarcados(checks) {
 }
 
 function atualizarContadorSelecao() {
+    ocultarAvisoEnvio();
     const el = document.getElementById('contador-selecao');
     if (!el) return;
     if (marcarTodosAtivo) {
@@ -535,28 +569,139 @@ function atualizarContadorSelecao() {
     }
 }
 
-function confirmarEnvioLote() {
-    if (marcarTodosAtivo) {
-        return confirm(
-            'ATENCAO: envio em massa!\n\n' +
-            `Voce selecionou TODAS as ${totalListaFiltrada} parcelas da lista FILTRADA (todas as paginas).\n` +
-            'Todos os clientes dessas parcelas receberao a cobranca.\n\n' +
-            'Confirma o envio?'
-        );
-    }
-    const checks = getVisibleChecks();
-    if (checks.length === 0) {
-        alert('NENHUMA parcela marcada!\n\nSelecione ao menos uma parcela usando as caixas de selecao da lista.\nNenhuma mensagem sera enviada.');
-        return false;
-    }
-    const nClientes = contarClientesMarcados(checks);
-    return confirm(
-        'Enviar cobranca via WhatsApp?\n\n' +
-        `* Parcelas marcadas: ${checks.length}\n` +
-        `* Clientes que receberao: ${nClientes}\n\n` +
-        'Somente as parcelas MARCADAS serao consideradas.\nConfirma o envio?'
-    );
+// ===== Modal de confirmacao de envio em lote (WhatsApp / Telegram) =====
+var canalEnvioPendente = null;
+var botaoEnvioPendente = null;
+
+function mostrarAvisoEnvio(texto) {
+    var el = document.getElementById('aviso-envio');
+    if (!el) return;
+    el.textContent = texto;
+    el.classList.remove('hidden');
 }
+
+function ocultarAvisoEnvio() {
+    var el = document.getElementById('aviso-envio');
+    if (!el) return;
+    el.textContent = '';
+    el.classList.add('hidden');
+}
+
+function abrirModalEnvio(canal, botao) {
+    canalEnvioPendente = canal;
+    botaoEnvioPendente = botao;
+
+    var modoTodos = marcarTodosAtivo;
+    var qtdParcelas = 0;
+    var qtdClientes = 0;
+
+    if (modoTodos) {
+        // Modo "Marcar TODOS": contagem considera TODA a lista filtrada
+        // (todas as paginas), nao apenas a pagina atual.
+        qtdParcelas = totalListaFiltrada;
+        qtdClientes = totalClientesFiltrados;
+    } else {
+        var checks = getVisibleChecks();
+        if (checks.length === 0) {
+            mostrarAvisoEnvio('NENHUMA parcela marcada! Selecione ao menos uma parcela usando as caixas de selecao da lista. Nenhuma mensagem sera enviada.');
+            return false;
+        }
+        qtdParcelas = checks.length;
+        qtdClientes = contarClientesMarcados(checks);
+    }
+
+    ocultarAvisoEnvio();
+
+    var ehWhats = canal === 'whatsapp';
+    var rotuloCanal = ehWhats ? 'WhatsApp' : 'Telegram';
+
+    document.getElementById('modal-envio-qtd-parcelas').textContent = qtdParcelas;
+    document.getElementById('modal-envio-qtd-clientes').textContent = qtdClientes;
+    document.getElementById('modal-envio-titulo-texto').textContent = 'Enviar cobranca via ' + rotuloCanal;
+    document.getElementById('modal-envio-texto').textContent =
+        'Enviar cobranca via ' + rotuloCanal + ' para ' + qtdClientes +
+        ' cliente(s), referente a ' + qtdParcelas + ' parcela(s) ' +
+        (modoTodos ? 'da lista filtrada (todas as paginas)' : 'marcada(s)') + '?';
+
+    // Icone e cor do canal
+    var icone = document.getElementById('modal-envio-icone');
+    var iconeBtn = document.getElementById('modal-envio-btn-icone');
+    var btnConfirmar = document.getElementById('btn-confirmar-envio');
+    icone.className = 'fab ' + (ehWhats ? 'fa-whatsapp text-green-500' : 'fa-telegram text-sky-500') + ' mr-2';
+    iconeBtn.className = 'fab ' + (ehWhats ? 'fa-whatsapp' : 'fa-telegram') + ' mr-1';
+    btnConfirmar.className = 'px-8 py-2 ' +
+        (ehWhats ? 'bg-green-600 hover:bg-green-700' : 'bg-sky-600 hover:bg-sky-700') +
+        ' text-white rounded-xl font-bold shadow-lg transition';
+
+    // Aviso do modo todas-as-paginas
+    var avisoTodos = document.getElementById('modal-envio-aviso-todos');
+    if (modoTodos) {
+        avisoTodos.classList.remove('hidden');
+    } else {
+        avisoTodos.classList.add('hidden');
+    }
+
+    document.getElementById('modal-envio').classList.remove('hidden');
+    document.getElementById('btn-cancelar-envio').focus();
+
+    return false;
+}
+
+function fecharModalEnvio() {
+    document.getElementById('modal-envio').classList.add('hidden');
+    if (botaoEnvioPendente) {
+        try { botaoEnvioPendente.focus(); } catch (e) {}
+    }
+    canalEnvioPendente = null;
+    botaoEnvioPendente = null;
+}
+
+function confirmarModalEnvio() {
+    if (!botaoEnvioPendente) {
+        fecharModalEnvio();
+        return;
+    }
+    var form = document.getElementById('form-baixa-lote');
+    var botao = botaoEnvioPendente;
+    fecharModalEnvio();
+
+    // Usa requestSubmit(botao) para respeitar o formaction original do botao
+    // (WhatsApp/Telegram) e disparar o evento submit (que remove os checkboxes
+    // duplicados desktop/mobile). Nao altera form.action padrao (baixa_lote).
+    if (typeof form.requestSubmit === 'function') {
+        form.requestSubmit(botao);
+    } else {
+        var url = botao.getAttribute('formaction');
+        if (url) form.action = url;
+        var visibleIds = getVisibleChecks().map(cb => cb.value);
+        document.querySelectorAll('.parcela-check').forEach(cb => {
+            if (!visibleIds.includes(cb.value)) cb.removeAttribute('name');
+        });
+        form.submit();
+    }
+}
+
+// Acessibilidade: Esc fecha o modal; Tab cicla apenas dentro dele.
+document.getElementById('modal-envio').addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        fecharModalEnvio();
+        return;
+    }
+    if (e.key === 'Tab') {
+        var focaveis = this.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+        if (focaveis.length === 0) return;
+        var primeiro = focaveis[0];
+        var ultimo = focaveis[focaveis.length - 1];
+        if (e.shiftKey && document.activeElement === primeiro) {
+            e.preventDefault();
+            ultimo.focus();
+        } else if (!e.shiftKey && document.activeElement === ultimo) {
+            e.preventDefault();
+            primeiro.focus();
+        }
+    }
+});
 
 document.addEventListener('change', function(e) {
     if (e.target && (e.target.classList.contains('parcela-check')

@@ -301,6 +301,15 @@ def lista_parcelas(request):
     paginator = Paginator(query, 15)
     parcelas = paginator.get_page(page)
 
+    # Total de clientes DISTINTOS na lista filtrada (todas as paginas).
+    # Usado pelo modal de confirmacao de envio em lote no modo "Marcar TODOS",
+    # para exibir quantos clientes receberao a cobranca alem da qtd de parcelas.
+    # order_by() sem argumentos limpa a ordenacao antes do distinct() (no
+    # PostgreSQL, SELECT DISTINCT com ORDER BY fora da lista de selecao gera erro).
+    total_clientes_filtrados = (
+        query.order_by().values('cliente_id').distinct().count()
+    )
+
     clientes_ativos = Cliente.objects.filter(ativo=True).order_by('nome').values_list('id', 'nome')
 
     return render(request, 'financeiro/parcela_lista.html', {
@@ -312,6 +321,7 @@ def lista_parcelas(request):
         'clientes_autocomplete': clientes_ativos,
         'ordenar': ordenar,
         'dir': asc_desc,
+        'total_clientes_filtrados': total_clientes_filtrados,
     })
 
 
